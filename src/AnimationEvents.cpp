@@ -197,6 +197,75 @@ void animEventHandler::Register(const bool bNewGame)
 		EventControl(MENU_OPEN_CLOSE_ADD);
 	}
 }
+static bool AddAnimationGraphEventSink(RE::Actor* a_actor, RE::BSTEventSink<RE::BSAnimationGraphEvent>* a_sink)
+{
+	if (!a_actor || !a_sink)
+		return false;
+
+	RE::BSAnimationGraphManagerPtr graphManager;
+	a_actor->GetAnimationGraphManager(graphManager);
+
+	if (!graphManager || graphManager->graphs.empty())
+		return false;
+
+	for (const auto& animationGraph : graphManager->graphs) {
+		if (!animationGraph)
+			continue;
+
+		const auto eventSource = animationGraph->GetEventSource<RE::BSAnimationGraphEvent>();
+		if (!eventSource)
+			continue;
+
+		RE::BSSpinLockGuard locker(eventSource->lock);
+
+		if (std::find(eventSource->sinks.begin(), eventSource->sinks.end(), a_sink) != eventSource->sinks.end() ||
+			std::find(eventSource->pendingRegisters.begin(), eventSource->pendingRegisters.end(), a_sink) != eventSource->pendingRegisters.end()) {
+			eventSource->AddEventSink(a_sink);
+			return true;
+		}
+	}
+
+	const auto& animationGraph = graphManager->graphs.front();
+	if (!animationGraph)
+		return false;
+
+	const auto eventSource = animationGraph->GetEventSource<RE::BSAnimationGraphEvent>();
+	if (!eventSource)
+		return false;
+
+	eventSource->AddEventSink(a_sink);
+	return true;
+}
+static bool RemoveAnimationGraphEventSink(RE::Actor* a_actor, RE::BSTEventSink<RE::BSAnimationGraphEvent>* a_sink)
+{
+	if (!a_actor || !a_sink)
+		return false;
+
+	RE::BSAnimationGraphManagerPtr graphManager;
+	if (!a_actor->GetAnimationGraphManager(graphManager) || !graphManager)
+		return false;
+
+	bool removed = false;
+
+	for (const auto& animationGraph : graphManager->graphs) {
+		if (!animationGraph)
+			continue;
+
+		const auto eventSource = animationGraph->GetEventSource<RE::BSAnimationGraphEvent>();
+		if (!eventSource)
+			continue;
+
+		RE::BSSpinLockGuard locker(eventSource->lock);
+
+		if (std::find(eventSource->sinks.begin(), eventSource->sinks.end(), a_sink) != eventSource->sinks.end() ||
+			std::find(eventSource->pendingRegisters.begin(), eventSource->pendingRegisters.end(), a_sink) != eventSource->pendingRegisters.end()) {
+			eventSource->RemoveEventSink(a_sink);
+			removed = true;
+		}
+	}
+
+	return removed;
+}
 void animEventHandler::EventControl(const std::uint32_t index)
 {
 	using EVENT = animEventHandler::EVENT_INDEX;
@@ -204,64 +273,16 @@ void animEventHandler::EventControl(const std::uint32_t index)
 	case EVENT::ANIMGRAPH_ADD:
 		{
 			auto player = RE::PlayerCharacter::GetSingleton();
-			if (player) {
-				RE::BSAnimationGraphManagerPtr graphManager;
-				if (player->GetAnimationGraphManager(graphManager) && graphManager) {
-					if (!graphManager->graphs.empty()) {
-						bool sinked = false;
-						for (const auto& animationGraph : graphManager->graphs) {
-							if (!animationGraph)
-								continue;
-
-							auto eventSource = animationGraph->GetEventSource<RE::BSAnimationGraphEvent>();
-							if (!eventSource)
-								continue;
-
-							if (std::find(eventSource->sinks.begin(), eventSource->sinks.end(), this) != eventSource->sinks.end()) {
-								sinked = true;
-								break;
-							}
-						}
-
-						if (!sinked) {
-							auto animationGraph = graphManager->graphs.front();
-							if (animationGraph) {
-								auto eventSource = animationGraph->GetEventSource<RE::BSAnimationGraphEvent>();
-								if (eventSource) {
-									eventSource->AddEventSink(this);									
-									spdlog::info("AddAnimationGraphEventSink");
-								}
-							}
-						}
-					}
-				}
+			if (AddAnimationGraphEventSink(player, this)) {
+				spdlog::info("AddAnimationGraphEventSink");
 			}
 		}
 		break;
 	case EVENT::ANIMGRAPH_REMOVE:
 		{
 			auto player = RE::PlayerCharacter::GetSingleton();
-			if (player) {
-				RE::BSAnimationGraphManagerPtr graphManager;
-				if (player->GetAnimationGraphManager(graphManager) && graphManager) {					
-					bool removed = false;
-					for (const auto& animationGraph : graphManager->graphs) {
-						if (!animationGraph)
-							continue;
-						const auto eventSource = animationGraph->GetEventSource<RE::BSAnimationGraphEvent>();
-						if (!eventSource)
-							continue;
-
-						auto it = std::find(eventSource->sinks.begin(), eventSource->sinks.end(), this);
-						if (it != eventSource->sinks.end()) {
-							eventSource->RemoveEventSink(this);
-							removed = true;
-						}
-					}
-					if (removed) {						
-						spdlog::info("AnimationGraphEvent RemoveEventsink");
-					}					
-				}				
+			if (RemoveAnimationGraphEventSink(player, this)) {
+				spdlog::info("RemoveAnimationGraphEventSink");
 			}
 		}
 		break;
@@ -271,14 +292,8 @@ void animEventHandler::EventControl(const std::uint32_t index)
 			if (ui) {
 				auto eventSource = ui->GetEventSource<RE::MenuOpenCloseEvent>();
 				if (eventSource) {
-					auto it = std::find(eventSource->sinks.begin(), eventSource->sinks.end(), this);
-					if (it == eventSource->sinks.end()) {
-						eventSource->AddEventSink(this);
-						spdlog::info("Add MenuOpenCloseEventSink");
-					}
-					else {
-						spdlog::error("Already exist Menu Event sink");
-					}
+					eventSource->AddEventSink(this);
+					spdlog::info("Add MenuOpenCloseEventSink");					
 				}
 			}
 		}
@@ -289,14 +304,8 @@ void animEventHandler::EventControl(const std::uint32_t index)
 			if (ui) {
 				auto eventSource = ui->GetEventSource<RE::MenuOpenCloseEvent>();
 				if (eventSource) {
-					auto it = std::find(eventSource->sinks.begin(), eventSource->sinks.end(), this);
-					if (it != eventSource->sinks.end()) {						
-						eventSource->RemoveEventSink(this);
-						spdlog::info("Remove MenuOpenCloseEventSink");
-					}
-					else {
-						spdlog::error("Not exist Menu Event sink");
-					}
+					eventSource->RemoveEventSink(this);
+					spdlog::info("Remove MenuOpenCloseEventSink");
 				}
 			}			
 		}
